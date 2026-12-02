@@ -37,12 +37,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   DateTime? _calibrationProcessingSince;
   DateTime? _calibrationSentAt;
 
-  bool get _isOnline {
-    final waktu = _latest?.waktu;
-    if (waktu == null) return false;
-    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
-    return now - waktu < 30;
-  }
+  bool get _isOnline =>
+      Provider.of<HydroSmartProvider>(context, listen: false).isEspOnline;
 
   bool get _isBusy => _sedangMengirimReset || _sedangMengirimKalibrasi;
 
@@ -380,7 +376,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final provider = Provider.of<HydroSmartProvider>(context);
     final latest = _latest;
-    final online = _isOnline;
+    final online = provider.isEspOnline;
     final pumpRunning = latest?.pompa == true;
     final canReset =
         online &&

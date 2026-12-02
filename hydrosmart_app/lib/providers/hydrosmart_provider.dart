@@ -21,6 +21,8 @@ class HydroSmartProvider extends ChangeNotifier {
   StreamSubscription<DatabaseEvent>? _batchSubscription;
   Timer? _thresholdWriteTimer;
   Timer? _historyRefreshTimer;
+  Timer? _espStatusTimer;
+  int? _espHeartbeatSeconds;
   bool _hasControlMode = false;
   bool _historyFetchInProgress = false;
   bool _historyRefreshPending = false;
@@ -44,6 +46,13 @@ class HydroSmartProvider extends ChangeNotifier {
 
   UserRole get currentRole => _currentRole;
   SensorData get sensorData => _sensorData;
+  bool get isEspOnline {
+    final heartbeat = _espHeartbeatSeconds;
+    if (heartbeat == null) return false;
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    return now - heartbeat < 30;
+  }
+
   double get minWaterLevel => _minWaterLevel;
   double get maxWaterLevel => _maxWaterLevel;
   int get currentHst =>
@@ -81,6 +90,26 @@ class HydroSmartProvider extends ChangeNotifier {
     return null;
   }
 
+  static int? _integer(dynamic value) {
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value);
+    return null;
+  }
+
+  void _refreshEspOnlineStatus() {
+    final online = isEspOnline;
+    if (_sensorData.isOnline == online) return;
+    _sensorData = SensorData(
+      tdsPpm: _sensorData.tdsPpm,
+      waterLevelPct: _sensorData.waterLevelPct,
+      pumpStatus: _sensorData.pumpStatus,
+      mode: _sensorData.mode,
+      isOnline: online,
+      lastUpdated: _sensorData.lastUpdated,
+    );
+    notifyListeners();
+  }
+
   static DateTime? _timestamp(dynamic value) {
     final milliseconds = _number(value);
     if (milliseconds == null || milliseconds <= 0) return null;
@@ -102,10 +131,14 @@ class HydroSmartProvider extends ChangeNotifier {
       waterLevelPct: 0,
       pumpStatus: 'OFF',
       mode: 'AUTO',
-      isOnline: true,
+      isOnline: false,
       lastUpdated: DateTime.now(),
     );
     _initFirebaseListener();
+    _espStatusTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _refreshEspOnlineStatus(),
+    );
     _historyRefreshTimer = Timer.periodic(
       const Duration(minutes: 5),
       (_) => refreshHistory(),
@@ -342,56 +375,58 @@ class HydroSmartProvider extends ChangeNotifier {
           .onValue
           .listen(
             (DatabaseEvent event) {
-              if (event.snapshot.exists && event.snapshot.value != null) {
-                final data = event.snapshot.value;
-                if (data is Map) {
-                  final double level =
-                      _number(data['level']) ?? _sensorData.waterLevelPct;
-                  final bool pompa = _boolean(data['pompa']) ?? false;
-                  final double tds = _number(data['tds']) ?? _sensorData.tdsPpm;
-                  final String? mode = data['mode']?.toString().toUpperCase();
+              final data = event.snapshot.value;
+              _espHeartbeatSeconds = data is Map
+                  ? _integer(data['waktu'])
+                  : null;
+              if (event.snapshot.exists && data is Map) {
+                final double level =
+                    _number(data['level']) ?? _sensorData.waterLevelPct;
+                final bool pompa = _boolean(data['pompa']) ?? false;
+                final double tds = _number(data['tds']) ?? _sensorData.tdsPpm;
+                final String? mode = data['mode']?.toString().toUpperCase();
 
-                  final bool? tA =
-                      _boolean(data['pompa_a']) ?? _boolean(data['pompa_air']);
-                  final bool? tB =
-                      _boolean(data['pompa_b']) ??
-                      _boolean(data['pompa_nutrisi']);
-                  final effectiveMode = _hasControlMode
-                      ? _sensorData.mode
-                      : mode ?? _sensorData.mode;
+                final bool? tA =
+                    _boolean(data['pompa_a']) ?? _boolean(data['pompa_air']);
+                final bool? tB =
+                    _boolean(data['pompa_b']) ??
+                    _boolean(data['pompa_nutrisi']);
+                final effectiveMode = _hasControlMode
+                    ? _sensorData.mode
+                    : mode ?? _sensorData.mode;
 
-                  // In MANUAL, kontrol is authoritative; terbaru can lag behind a command.
-                  if (effectiveMode != 'MANUAL') {
-                    if (tA != null || tB != null) {
-                      _pumpA = tA ?? pompa;
-                      _pumpB = tB ?? pompa;
-                    } else {
-                      _pumpA = pompa;
-                      _pumpB = pompa;
-                    }
+                // In MANUAL, kontrol is authoritative; terbaru can lag behind a command.
+                if (effectiveMode != 'MANUAL') {
+                  if (tA != null || tB != null) {
+                    _pumpA = tA ?? pompa;
+                    _pumpB = tB ?? pompa;
+                  } else {
+                    _pumpA = pompa;
+                    _pumpB = pompa;
                   }
-                  final bool reportedPumpsOn = tA != null || tB != null
-                      ? (tA ?? pompa) || (tB ?? pompa)
-                      : pompa;
-
-                  final updatedTime =
-                      _timestamp(data['waktu']) ?? DateTime.now();
-
-                  _sensorData = SensorData(
-                    tdsPpm: tds,
-                    waterLevelPct: level,
-                    pumpStatus:
-                        (effectiveMode == 'MANUAL'
-                            ? _pumpA || _pumpB
-                            : reportedPumpsOn)
-                        ? 'ON'
-                        : 'OFF',
-                    mode: effectiveMode,
-                    isOnline: true,
-                    lastUpdated: updatedTime,
-                  );
-                  notifyListeners();
                 }
+                final bool reportedPumpsOn = tA != null || tB != null
+                    ? (tA ?? pompa) || (tB ?? pompa)
+                    : pompa;
+
+                final updatedTime = _timestamp(data['waktu']) ?? DateTime.now();
+
+                _sensorData = SensorData(
+                  tdsPpm: tds,
+                  waterLevelPct: level,
+                  pumpStatus:
+                      (effectiveMode == 'MANUAL'
+                          ? _pumpA || _pumpB
+                          : reportedPumpsOn)
+                      ? 'ON'
+                      : 'OFF',
+                  mode: effectiveMode,
+                  isOnline: isEspOnline,
+                  lastUpdated: updatedTime,
+                );
+                notifyListeners();
+              } else {
+                _refreshEspOnlineStatus();
               }
             },
             onError: (error) {
@@ -523,6 +558,7 @@ class HydroSmartProvider extends ChangeNotifier {
     _firebaseSubscription?.cancel();
     _kontrolSubscription?.cancel();
     _historyRefreshTimer?.cancel();
+    _espStatusTimer?.cancel();
     _predictionSubscription?.cancel();
     _batchSubscription?.cancel();
     super.dispose();
