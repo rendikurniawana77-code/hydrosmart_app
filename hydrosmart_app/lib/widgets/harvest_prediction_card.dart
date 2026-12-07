@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-// TODO: sesuaikan path import model prediksi Anda
 // import '../models/harvest_prediction.dart';
 
 class HarvestPredictionCard

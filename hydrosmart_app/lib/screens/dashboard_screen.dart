@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/hydrosmart_provider.dart';
@@ -220,7 +222,7 @@ class _DashboardScreenState
           ),
           if (canControl) ...[
             const SizedBox(
-              height: 10,
+              height: 8,
             ),
             _buildControlPanel(
               provider,
@@ -592,33 +594,13 @@ class _DashboardScreenState
   Widget _buildControlPanel(
     HydroSmartProvider provider,
   ) {
-    final sensor = provider.sensorData;
     final isManual =
-        sensor.mode ==
+        provider.sensorData.mode ==
         'MANUAL';
-    final pumpsOn =
-        provider.pumpA ||
-        provider.pumpB;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Row(
-          children: [
-            Text(
-              'Kontrol Pompa',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
-            ),
-            Spacer(),
-          ],
-        ),
-        const SizedBox(
-          height: 6,
-        ),
         Row(
           children: [
             Expanded(
@@ -653,16 +635,31 @@ class _DashboardScreenState
         const SizedBox(
           height: 6,
         ),
-        SizedBox(
-          height: 44,
-          child: _pumpButton(
-            label: 'Pompa A + B',
-            icon: Icons.power_settings_new,
-            active: pumpsOn,
-            enabled: isManual,
-            onTap: () => provider.togglePumpAB(),
-          ),
+        _NutrisiCard(
+          provider: provider,
+          enabled: isManual,
         ),
+        const SizedBox(
+          height: 6,
+        ),
+        _AirCard(
+          provider: provider,
+          enabled: isManual,
+        ),
+        if (!isManual)
+          const Padding(
+            padding: EdgeInsets.only(
+              top: 6,
+            ),
+            child: Text(
+              'Tombol dikunci saat mode AUTO. Ganti ke MANUAL untuk mengontrol pompa.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10,
+                color: Colors.white70,
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -681,10 +678,13 @@ class _DashboardScreenState
           : null,
       icon: Icon(
         icon,
-        size: 18,
+        size: 16,
       ),
       label: Text(
         label,
+        style: const TextStyle(
+          fontSize: 12,
+        ),
       ),
       style: OutlinedButton.styleFrom(
         foregroundColor: selected
@@ -697,95 +697,575 @@ class _DashboardScreenState
           color: color,
         ),
         padding: const EdgeInsets.symmetric(
-          vertical: 12,
+          vertical: 6,
         ),
+        minimumSize: const Size(
+          0,
+          34,
+        ),
+        visualDensity: VisualDensity.compact,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(
-            12,
+            10,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════
+//  WIDGET KONTROL POMPA (versi ringkas)
+// ════════════════════════════════════════════════════════════════════
+const _kGreen = Color(
+  0xFF059669,
+);
+const _kBlue = Color(
+  0xFF0284C7,
+);
+const _kInk = Color(
+  0xFF1E293B,
+);
+
+class _PumpShell
+    extends
+        StatelessWidget {
+  const _PumpShell({
+    required this.active,
+    required this.enabled,
+    required this.color,
+    required this.child,
+  });
+  final bool active;
+  final bool enabled;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    return Opacity(
+      opacity: enabled
+          ? 1
+          : 0.6,
+      child: AnimatedContainer(
+        duration: const Duration(
+          milliseconds: 200,
+        ),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 8,
+        ),
+        decoration: BoxDecoration(
+          color: active
+              ? Color.alphaBlend(
+                  color.withValues(
+                    alpha: 0.12,
+                  ),
+                  Colors.white,
+                )
+              : Colors.white,
+          borderRadius: BorderRadius.circular(
+            14,
+          ),
+          border: Border.all(
+            color: active
+                ? color
+                : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _StatusPill
+    extends
+        StatelessWidget {
+  const _StatusPill({
+    required this.text,
+    required this.active,
+    required this.color,
+  });
+  final String text;
+  final bool active;
+  final Color color;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: 8,
+        vertical: 2,
+      ),
+      decoration: BoxDecoration(
+        color: active
+            ? color
+            : Colors.grey.shade200,
+        borderRadius: BorderRadius.circular(
+          10,
+        ),
+      ),
+      child: Text(
+        text,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+          color: active
+              ? Colors.white
+              : Colors.grey.shade700,
+        ),
+      ),
+    );
+  }
+}
+
+class _PowerButton
+    extends
+        StatelessWidget {
+  const _PowerButton({
+    required this.active,
+    required this.enabled,
+    required this.color,
+    required this.onTap,
+    this.progress,
+  });
+  final bool active;
+  final bool enabled;
+  final Color color;
+  final VoidCallback onTap;
+  final double? progress; // null = tanpa cincin
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    return SizedBox(
+      width: 46,
+      height: 46,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (progress !=
+              null)
+            SizedBox.expand(
+              child: CircularProgressIndicator(
+                value: progress,
+                strokeWidth: 2.5,
+                color: color,
+                backgroundColor: color.withValues(
+                  alpha: 0.15,
+                ),
+              ),
+            ),
+          Material(
+            color: active
+                ? color
+                : Colors.grey.shade200,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: enabled
+                  ? onTap
+                  : null,
+              child: SizedBox(
+                width: 38,
+                height: 38,
+                child: Icon(
+                  Icons.power_settings_new,
+                  size: 22,
+                  color: active
+                      ? Colors.white
+                      : (enabled
+                            ? Colors.grey.shade700
+                            : Colors.grey.shade400),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────────────────────── AIR BAKU ─────────────────────────
+class _AirCard
+    extends
+        StatelessWidget {
+  const _AirCard({
+    required this.provider,
+    required this.enabled,
+  });
+  final HydroSmartProvider provider;
+  final bool enabled;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final on = provider.pumpAir;
+    return _PumpShell(
+      active: on,
+      enabled: enabled,
+      color: _kGreen,
+      child: Row(
+        children: [
+          const Text(
+            'Air baku',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.bold,
+              color: _kInk,
+            ),
+          ),
+          const SizedBox(
+            width: 8,
+          ),
+          _StatusPill(
+            text: on
+                ? 'Menyala'
+                : 'Mati',
+            active: on,
+            color: _kGreen,
+          ),
+          const Spacer(),
+          _PowerButton(
+            active: on,
+            enabled: enabled,
+            color: _kGreen,
+            onTap: provider.togglePumpAir,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ───────────────────── NUTRISI A + B (dengan durasi) ─────────────────────
+class _NutrisiCard
+    extends
+        StatefulWidget {
+  const _NutrisiCard({
+    required this.provider,
+    required this.enabled,
+  });
+  final HydroSmartProvider provider;
+  final bool enabled;
+
+  @override
+  State<
+    _NutrisiCard
+  >
+  createState() => _NutrisiCardState();
+}
+
+class _NutrisiCardState
+    extends
+        State<
+          _NutrisiCard
+        > {
+  static const _presets = [
+    5,
+    10,
+    15,
+    20,
+  ];
+  Timer? _timer;
+  int _left = 0;
+  bool _wasOn = false;
+  bool _custom = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncTimer();
+  }
+
+  @override
+  void didUpdateWidget(
+    covariant _NutrisiCard oldWidget,
+  ) {
+    super.didUpdateWidget(
+      oldWidget,
+    );
+    _syncTimer();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  // Hitung mundur lokal mengikuti status pompa_nutrisi dari Firebase.
+  // Pompa dimatikan oleh ESP32 (atau tombol), lalu tampilan ikut berubah.
+  void _syncTimer() {
+    final on = widget.provider.pumpNutrisi;
+    if (on &&
+        !_wasOn) {
+      _left = widget.provider.nutrisiNilai;
+      _timer?.cancel();
+      _timer = Timer.periodic(
+        const Duration(
+          seconds: 1,
+        ),
+        (
+          _,
+        ) {
+          if (!mounted) return;
+          setState(
+            () => _left =
+                _left >
+                    0
+                ? _left -
+                      1
+                : 0,
+          );
+        },
+      );
+    } else if (!on &&
+        _wasOn) {
+      _timer?.cancel();
+      _left = 0;
+    }
+    _wasOn = on;
+  }
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final p = widget.provider;
+    final on = p.pumpNutrisi;
+    final dur = p.nutrisiNilai;
+    final canEditDur =
+        widget.enabled &&
+        !on;
+    final customSel =
+        _custom ||
+        !_presets.contains(
+          dur,
+        );
+    final progress =
+        on &&
+            dur >
+                0
+        ? (_left /
+                  dur)
+              .clamp(
+                0.0,
+                1.0,
+              )
+        : 0.0;
+
+    return _PumpShell(
+      active: on,
+      enabled: widget.enabled,
+      color: _kBlue,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                'Nutrisi A + B',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.bold,
+                  color: _kInk,
+                ),
+              ),
+              const SizedBox(
+                width: 8,
+              ),
+              Flexible(
+                child: _StatusPill(
+                  text: on
+                      ? 'Menyala · $_left dtk'
+                      : 'Mati',
+                  active: on,
+                  color: _kBlue,
+                ),
+              ),
+              const Spacer(),
+              _PowerButton(
+                active: on,
+                enabled: widget.enabled,
+                color: _kBlue,
+                progress: on
+                    ? progress
+                    : 0,
+                onTap: p.togglePumpNutrisi,
+              ),
+            ],
+          ),
+          const SizedBox(
+            height: 6,
+          ),
+          Container(
+            padding: const EdgeInsets.all(
+              2,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade200,
+              borderRadius: BorderRadius.circular(
+                10,
+              ),
+            ),
+            child: Row(
+              children: [
+                for (final s in _presets)
+                  _seg(
+                    '${s}s',
+                    selected:
+                        !customSel &&
+                        dur ==
+                            s,
+                    enabled: canEditDur,
+                    onTap: () {
+                      setState(
+                        () => _custom = false,
+                      );
+                      p.setNutrisiDurasi(
+                        s,
+                      );
+                    },
+                  ),
+                _seg(
+                  'Custom',
+                  selected: customSel,
+                  enabled: canEditDur,
+                  onTap: () => setState(
+                    () => _custom = true,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (customSel) ...[
+            const SizedBox(
+              height: 6,
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                _stepBtn(
+                  Icons.remove,
+                  canEditDur &&
+                      dur >
+                          1,
+                  () => p.setNutrisiDurasi(
+                    dur -
+                        1,
+                  ),
+                ),
+                SizedBox(
+                  width: 96,
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: '$dur',
+                          style: const TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.bold,
+                            color: _kInk,
+                          ),
+                        ),
+                        TextSpan(
+                          text: ' detik',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                _stepBtn(
+                  Icons.add,
+                  canEditDur &&
+                      dur <
+                          300,
+                  () => p.setNutrisiDurasi(
+                    dur +
+                        1,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _seg(
+    String label, {
+    required bool selected,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    return Expanded(
+      child: GestureDetector(
+        onTap: enabled
+            ? onTap
+            : null,
+        child: AnimatedContainer(
+          duration: const Duration(
+            milliseconds: 150,
+          ),
+          padding: const EdgeInsets.symmetric(
+            vertical: 6,
+          ),
+          decoration: BoxDecoration(
+            color: selected
+                ? Colors.white
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(
+              8,
+            ),
+          ),
+          child: Text(
+            label,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: selected
+                  ? _kInk
+                  : Colors.grey.shade600,
+            ),
           ),
         ),
       ),
     );
   }
 
-  Widget _pumpButton({
-    required String label,
-    required IconData icon,
-    required bool active,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    final fg = active
-        ? Colors.white
-        : (enabled
-              ? _ink
-              : Colors.grey);
-    return Container(
-      decoration: BoxDecoration(
-        color: active
-            ? _green
-            : (enabled
-                  ? Colors.white
-                  : Colors.grey.shade100),
-        borderRadius: BorderRadius.circular(
-          14,
-        ),
-        border: Border.all(
-          color: active
-              ? _green
-              : Colors.grey.shade300,
-        ),
+  Widget _stepBtn(
+    IconData icon,
+    bool enabled,
+    VoidCallback onTap,
+  ) {
+    return IconButton.filledTonal(
+      onPressed: enabled
+          ? onTap
+          : null,
+      icon: Icon(
+        icon,
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(
-            14,
-          ),
-          onTap: enabled
-              ? onTap
-              : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: 14,
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  color: fg,
-                  size: 20,
-                ),
-                const SizedBox(
-                  width: 8,
-                ),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: fg,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 12,
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  active
-                      ? 'ON'
-                      : 'OFF',
-                  style: TextStyle(
-                    color: fg.withValues(
-                      alpha: 0.8,
-                    ),
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      iconSize: 18,
+      visualDensity: VisualDensity.compact,
     );
   }
 }
