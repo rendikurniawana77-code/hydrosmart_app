@@ -6,6 +6,9 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/hydrosmart_provider.dart';
 
 // ====== KONFIGURASI (sesuai SRS v2.2) ======
 const String kRoot = 'hydrosmart'; // node induk (Tabel 3.1)
@@ -61,6 +64,26 @@ class _Telemetry {
       );
 }
 
+class _HarvestInfo {
+  final int? hst;
+  final DateTime? estimatedDate;
+  final DateTime? rangeStartDate;
+  final DateTime? rangeEndDate;
+  final int? remainingDays;
+  final double? readinessPercent;
+  final bool hasPrediction;
+
+  const _HarvestInfo({
+    this.hst,
+    this.estimatedDate,
+    this.rangeStartDate,
+    this.rangeEndDate,
+    this.remainingDays,
+    this.readinessPercent,
+    this.hasPrediction = false,
+  });
+}
+
 class ARMonitoringScreen extends StatefulWidget {
   const ARMonitoringScreen({super.key});
 
@@ -68,11 +91,16 @@ class ARMonitoringScreen extends StatefulWidget {
   State<ARMonitoringScreen> createState() => _ARMonitoringScreenState();
 }
 
-class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
+class _ARMonitoringScreenState extends State<ARMonitoringScreen>
+    with SingleTickerProviderStateMixin {
   // FR-21: hanya memindai QR
   final MobileScannerController _camera = MobileScannerController(
     formats: const [BarcodeFormat.qrCode],
   );
+
+  late final AnimationController _growthController;
+  Timer? _introHoldTimer;
+  bool _showingPlantAnim = false;
 
   StreamSubscription<DatabaseEvent>? _dataSub;
   StreamSubscription<DatabaseEvent>? _connSub;
@@ -92,6 +120,18 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
   Rect? _qrRect;
   Size _viewSize = Size.zero;
 
+  static const _monthsShort = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+    'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+  ];
+  static const _monthsFull = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+  ];
+  static const _days = [
+    'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu',
+  ];
+
   bool get _qrVisible =>
       DateTime.now().difference(_lastQrSeen) < const Duration(milliseconds: 1500);
   bool get _active => _unitId != null;
@@ -99,6 +139,11 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
   @override
   void initState() {
     super.initState();
+    _growthController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2600),
+    )..addStatusListener(_onGrowthStatusChanged);
+
     // Menyegarkan tampilan: menyembunyikan model 2D saat QR hilang (FR-26)
     // dan memeriksa data tertunda (FR-25).
     _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) {
@@ -109,8 +154,35 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
     });
   }
 
+  void _onGrowthStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _introHoldTimer?.cancel();
+      _introHoldTimer = Timer(const Duration(milliseconds: 450), () {
+        if (!mounted || !_active) return;
+        setState(() => _showingPlantAnim = false);
+      });
+    }
+  }
+
+  void _startPlantIntro() {
+    _introHoldTimer?.cancel();
+    _showingPlantAnim = true;
+    _growthController.forward(from: 0.0);
+  }
+
+  void _finishPlantIntroNow() {
+    _introHoldTimer?.cancel();
+    _growthController.stop();
+    if (mounted) {
+      setState(() => _showingPlantAnim = false);
+    }
+  }
+
   @override
   void dispose() {
+    _introHoldTimer?.cancel();
+    _growthController.removeStatusListener(_onGrowthStatusChanged);
+    _growthController.dispose();
     _ticker?.cancel();
     _stopListening(); // FR-28: listener dilepas saat keluar
     _camera.dispose();
@@ -174,6 +246,7 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       _data = null;
       _simulation = false;
       _lastChange = DateTime.now();
+      _startPlantIntro();
     });
 
     // Hanya membaca (FR-27): tidak ada set/update/push ke Firebase.
@@ -214,6 +287,8 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
   }
 
   void _reset() {
+    _introHoldTimer?.cancel();
+    _growthController.reset();
     _stopListening();
     setState(() {
       _unitId = null;
@@ -221,6 +296,7 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       _dataError = null;
       _data = null;
       _simulation = false;
+      _showingPlantAnim = false;
       _qrRect = null;
       _lastQrSeen = DateTime.fromMillisecondsSinceEpoch(0);
     });
@@ -236,6 +312,7 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       _dataError = null;
       _data = _Telemetry(level: 45, tds: 850, pompa: false, mode: 'auto', waktuRaw: 'simulasi');
       _lastChange = DateTime.now();
+      _startPlantIntro();
     });
   }
 
@@ -275,6 +352,75 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       maxY = math.max(maxY, y);
     }
     _qrRect = Rect.fromLTRB(minX, minY, maxX, maxY);
+  }
+
+  // ---------- Prediksi panen dari HydroSmartProvider (Dashboard) ----------
+  HydroSmartProvider? _watchProvider(BuildContext context) {
+    try {
+      return context.watch<HydroSmartProvider>();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  DateTime? _parseDate(dynamic v) {
+    if (v is DateTime) return v;
+    if (v is String) return DateTime.tryParse(v);
+    return null;
+  }
+
+  String _shortDate(DateTime d) => '${d.day} ${_monthsShort[d.month - 1]}';
+
+  String _longDate(DateTime d) =>
+      '${_days[d.weekday - 1]}, ${d.day} ${_monthsFull[d.month - 1]} ${d.year}';
+
+  _HarvestInfo _resolveHarvestInfo(HydroSmartProvider? provider) {
+    final dynamic p = provider?.harvestPrediction;
+    final plantingDate = provider?.plantingStartDate;
+
+    if (p != null) {
+      final num day = (p.dayIndex ?? provider?.currentHst ?? 0) as num;
+      final num? estDay = p.estimatedHarvestDay as num?;
+      final estDate = _parseDate(p.estimatedHarvestDate);
+      final startDate = _parseDate(p.rangeStartDate);
+      final endDate = _parseDate(p.rangeEndDate);
+      final readiness = (p.readinessPercent as num?)?.toDouble();
+      final remaining = estDay == null ? null : (estDay - day).ceil();
+
+      return _HarvestInfo(
+        hst: day.toInt(),
+        estimatedDate: estDate,
+        rangeStartDate: startDate,
+        rangeEndDate: endDate,
+        remainingDays: remaining,
+        readinessPercent: readiness,
+        hasPrediction: true,
+      );
+    }
+
+    if (plantingDate != null && provider != null) {
+      return _HarvestInfo(
+        hst: provider.currentHst,
+        hasPrediction: false,
+      );
+    }
+
+    // Fallback tampilan simulasi bila data prediksi di Dashboard belum ada
+    if (_simulation) {
+      final now = DateTime.now();
+      final est = now.add(const Duration(days: 7));
+      return _HarvestInfo(
+        hst: 18,
+        estimatedDate: est,
+        rangeStartDate: now.add(const Duration(days: 5)),
+        rangeEndDate: now.add(const Duration(days: 9)),
+        remainingDays: 7,
+        readinessPercent: 72,
+        hasPrediction: true,
+      );
+    }
+
+    return const _HarvestInfo();
   }
 
   // ---------- Status & alarm (FR-23, FR-24, FR-25) ----------
@@ -325,11 +471,14 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
   // ---------- UI ----------
   @override
   Widget build(BuildContext context) {
+    final provider = _watchProvider(context);
+    final harvest = _resolveHarvestInfo(provider);
+
     return Scaffold(
       body: LayoutBuilder(
         builder: (context, constraints) {
           _viewSize = Size(constraints.maxWidth, constraints.maxHeight);
-          final showPanel = _active && (_qrVisible || _simulation);
+          final showOverlay = _active && (_qrVisible || _simulation);
 
           return Stack(
             children: [
@@ -365,8 +514,8 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
                 child: SafeArea(child: _buildTopBar()),
               ),
 
-              // 4. Model 2D di atas posisi QR (FR-22, FR-26)
-              if (showPanel) _buildPanelPositioned(),
+              // 4. Animasi tanaman tumbuh -> lalu Model 2D informasi di atas posisi QR (FR-22, FR-26)
+              if (showOverlay) _buildOverlayPositioned(harvest),
 
               // 5. Tombol simulasi hanya di mode debug
               if (kDebugMode && !_active)
@@ -403,10 +552,10 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       subtitle = _error!;
       icon = Icons.block;
       color = const Color(0xFFDC2626);
-    } else if (_active && _qrVisible) {
-      title = 'QR Unit Terdeteksi';
+    } else if (_active && (_qrVisible || _simulation)) {
+      title = _showingPlantAnim ? 'AR Aktif · Pertumbuhan Tanaman' : 'QR Unit Terdeteksi';
       subtitle = 'Unit: $_unitId';
-      icon = Icons.check_circle;
+      icon = _showingPlantAnim ? Icons.eco : Icons.check_circle;
       color = const Color(0xFF059669);
     } else {
       title = 'Arahkan kamera ke QR';
@@ -451,40 +600,186 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
     );
   }
 
-  Widget _buildPanelPositioned() {
-    const double panelWidth = 290;
+  Widget _buildOverlayPositioned(_HarvestInfo harvest) {
+    const double panelWidth = 300;
     final rect = _qrRect;
     final maxLeft = math.max(8.0, _viewSize.width - panelWidth - 8);
 
+    final content = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 420),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: ScaleTransition(
+          scale: Tween<double>(begin: 0.92, end: 1.0).animate(anim),
+          child: child,
+        ),
+      ),
+      child: _showingPlantAnim
+          ? _buildPlantGrowthCard(harvest)
+          : _buildPanel(harvest),
+    );
+
     if (rect == null || _simulation) {
-      // QR belum punya posisi (atau simulasi): taruh di bawah layar
       return Positioned(
-        bottom: 80,
-        left: (_viewSize.width - panelWidth) / 2,
+        bottom: 48,
+        left: ((_viewSize.width - panelWidth) / 2).clamp(8.0, maxLeft),
         width: panelWidth,
-        child: _buildPanel(),
+        child: content,
       );
     }
 
     final left = (rect.center.dx - panelWidth / 2).clamp(8.0, maxLeft);
     final spaceAbove = rect.top;
-    if (spaceAbove > 290) {
+    final spaceBelow = _viewSize.height - rect.bottom;
+
+    if (spaceAbove > 340) {
       return Positioned(
         bottom: _viewSize.height - rect.top + 12,
         left: left,
         width: panelWidth,
-        child: _buildPanel(),
+        child: content,
+      );
+    }
+    if (spaceBelow > 340) {
+      return Positioned(
+        top: rect.bottom + 12,
+        left: left,
+        width: panelWidth,
+        child: content,
       );
     }
     return Positioned(
-      top: rect.bottom + 12,
+      bottom: 24,
       left: left,
       width: panelWidth,
-      child: _buildPanel(),
+      child: content,
     );
   }
 
-  Widget _buildPanel() {
+  // ---------- Kartu Animasi Tanaman Tumbuh ----------
+  Widget _buildPlantGrowthCard(_HarvestInfo harvest) {
+    return GestureDetector(
+      key: const ValueKey('plant_growth_anim'),
+      onTap: _finishPlantIntroNow,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              const Color(0xFF064E3B).withValues(alpha: 0.92),
+              const Color(0xFF0F172A).withValues(alpha: 0.92),
+            ],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: const Color(0xFF34D399).withValues(alpha: 0.5),
+            width: 1.4,
+          ),
+          boxShadow: const [
+            BoxShadow(color: Colors.black38, blurRadius: 14, offset: Offset(0, 6)),
+          ],
+        ),
+        child: AnimatedBuilder(
+          animation: _growthController,
+          builder: (context, _) {
+            final t = _growthController.value;
+            final String stageLabel;
+            if (t < 0.35) {
+              stageLabel = 'Menumbuhkan akar & tunas...';
+            } else if (t < 0.78) {
+              stageLabel = 'Tanaman kangkung bertumbuh...';
+            } else {
+              stageLabel = 'Menyiapkan data monitoring...';
+            }
+
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.eco, color: Color(0xFF34D399), size: 16),
+                    const SizedBox(width: 6),
+                    const Expanded(
+                      child: Text(
+                        'Kangkung DFT · AR Visual',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    if (harvest.hst != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFF34D399).withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Text(
+                          '${harvest.hst} HST',
+                          style: const TextStyle(
+                            color: Color(0xFFA7F3D0),
+                            fontSize: 10,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: 240,
+                  height: 176,
+                  child: CustomPaint(
+                    painter: _HydroPlantPainter(progress: t),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(
+                    value: t,
+                    minHeight: 5,
+                    backgroundColor: Colors.white.withValues(alpha: 0.14),
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF34D399)),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      stageLabel,
+                      style: const TextStyle(color: Colors.white70, fontSize: 10.5),
+                    ),
+                    Text(
+                      '${(t * 100).round()}%',
+                      style: const TextStyle(
+                        color: Color(0xFF6EE7B7),
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  // ---------- Kotak Informasi AR ----------
+  Widget _buildPanel(_HarvestInfo harvest) {
     final d = _data;
 
     // Badge koneksi (FR-25, FR-30)
@@ -505,6 +800,7 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
     }
 
     return Container(
+      key: const ValueKey('info_panel'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.94),
@@ -516,13 +812,24 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Flexible(
+              const Expanded(
                 child: Text('🌿 HydroSmart Scan QR',
                     style: TextStyle(
                         fontWeight: FontWeight.bold, color: Color(0xFF059669), fontSize: 13)),
               ),
+              InkWell(
+                onTap: () => setState(_startPlantIntro),
+                borderRadius: BorderRadius.circular(8),
+                child: const Padding(
+                  padding: EdgeInsets.all(4),
+                  child: Tooltip(
+                    message: 'Putar ulang animasi tanaman',
+                    child: Icon(Icons.replay, size: 16, color: Color(0xFF059669)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
@@ -544,13 +851,13 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
               child: Center(child: CircularProgressIndicator()),
             )
           else
-            ..._buildData(d),
+            ..._buildData(d, harvest),
         ],
       ),
     );
   }
 
-  List<Widget> _buildData(_Telemetry d) {
+  List<Widget> _buildData(_Telemetry d, _HarvestInfo harvest) {
     final status = _statusOf(d);
     final color = _statusColor(status);
     final alarms = _alarms(d);
@@ -580,10 +887,9 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       const SizedBox(height: 6),
       Text('Mode: ${d.mode ?? '-'}',
           style: const TextStyle(fontSize: 11, color: Colors.black54)),
-      const SizedBox(height: 4),
-      // FR-22: HST dan prediksi menunggu node batch/prediksi (FR-40, FR-38)
-      const Text('HST & prediksi panen: belum tersedia',
-          style: TextStyle(fontSize: 11, color: Colors.black54)),
+      const SizedBox(height: 8),
+      // FR-22: Informasi HST & prediksi panen dari halaman Dashboard
+      _buildHarvestBox(harvest),
       if (alarms.isNotEmpty) ...[
         const SizedBox(height: 6),
         for (final a in alarms)
@@ -604,6 +910,102 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
         style: const TextStyle(fontSize: 10, color: Colors.black45),
       ),
     ];
+  }
+
+  Widget _buildHarvestBox(_HarvestInfo harvest) {
+    const green = Color(0xFF059669);
+    const ink = Color(0xFF1E293B);
+
+    final String dateText;
+    if (harvest.estimatedDate != null) {
+      dateText = _longDate(harvest.estimatedDate!);
+    } else if (harvest.hasPrediction) {
+      dateText = 'Belum ada estimasi';
+    } else {
+      dateText = 'Menunggu data prediksi';
+    }
+
+    final String detailText;
+    if (harvest.remainingDays != null) {
+      final hstPart = harvest.hst != null ? 'Hari ke-${harvest.hst} · ' : '';
+      detailText = harvest.remainingDays! > 0
+          ? '${hstPart}Sekitar ${harvest.remainingDays} hari lagi'
+          : '${hstPart}Sudah masuk waktu panen';
+    } else if (harvest.hst != null) {
+      detailText = 'Hari ke-${harvest.hst} (HST) · Menunggu estimasi panen';
+    } else {
+      detailText = 'Tersinkron dengan halaman Dashboard';
+    }
+
+    final hasRange = harvest.rangeStartDate != null && harvest.rangeEndDate != null;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: green.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: green.withValues(alpha: 0.22)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.event_available, size: 14, color: green),
+              const SizedBox(width: 5),
+              const Expanded(
+                child: Text(
+                  'Perkiraan Panen',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: green,
+                  ),
+                ),
+              ),
+              if (harvest.readinessPercent != null)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                  decoration: BoxDecoration(
+                    color: green,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${harvest.readinessPercent!.toStringAsFixed(0)}% siap',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            dateText,
+            style: const TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w800,
+              color: ink,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            detailText,
+            style: const TextStyle(fontSize: 10.5, color: Colors.black87),
+          ),
+          if (hasRange) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Rentang panen: ${_shortDate(harvest.rangeStartDate!)} – ${_shortDate(harvest.rangeEndDate!)}',
+              style: const TextStyle(fontSize: 10, color: Colors.black54),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   String _lastDataText(_Telemetry d) {
@@ -646,9 +1048,15 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
               ),
             ),
             // Garis batas bawah dan atas
-            Positioned(left: w * kLevelLow / 100, top: 0, bottom: 0,
+            Positioned(
+                left: w * kLevelLow / 100,
+                top: 0,
+                bottom: 0,
                 child: Container(width: 2, color: Colors.black87)),
-            Positioned(left: w * kLevelHigh / 100, top: 0, bottom: 0,
+            Positioned(
+                left: w * kLevelHigh / 100,
+                top: 0,
+                bottom: 0,
                 child: Container(width: 2, color: Colors.black87)),
           ],
         ),
@@ -666,6 +1074,391 @@ class _ARMonitoringScreenState extends State<ARMonitoringScreen> {
       ],
     );
   }
+}
+
+// ---------- Painter Animasi Pertumbuhan Tanaman Hidroponik (Kangkung DFT) ----------
+class _HydroPlantPainter extends CustomPainter {
+  final double progress;
+
+  const _HydroPlantPainter({required this.progress});
+
+  double _interval(double start, double end) =>
+      ((progress - start) / (end - start)).clamp(0.0, 1.0);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final cx = w * 0.5;
+    final potTopY = h * 0.70;
+    final potBottomY = h * 0.81;
+    final waterY = h * 0.77;
+
+    // 1. Cahaya latar lembut di belakang tanaman
+    final glowAlpha = (0.28 * Curves.easeOut.transform(_interval(0.15, 0.95))).clamp(0.0, 1.0);
+    if (glowAlpha > 0) {
+      final glowPaint = Paint()
+        ..shader = RadialGradient(
+          colors: [
+            const Color(0xFF34D399).withValues(alpha: glowAlpha),
+            const Color(0xFF38BDF8).withValues(alpha: glowAlpha * 0.35),
+            Colors.transparent,
+          ],
+        ).createShader(Rect.fromCircle(center: Offset(cx, h * 0.45), radius: w * 0.44));
+      canvas.drawCircle(Offset(cx, h * 0.45), w * 0.44, glowPaint);
+    }
+
+    // 2. Permukaan air nutrisi DFT & riak air
+    final waterAppear = Curves.easeOutCubic.transform(_interval(0.0, 0.25));
+    if (waterAppear > 0) {
+      final basinRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(
+          center: Offset(cx, waterY + 12),
+          width: w * 0.80 * waterAppear,
+          height: 30,
+        ),
+        const Radius.circular(14),
+      );
+      final waterPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            const Color(0xFF38BDF8).withValues(alpha: 0.42),
+            const Color(0xFF0284C7).withValues(alpha: 0.65),
+          ],
+        ).createShader(basinRect.outerRect);
+      canvas.drawRRect(basinRect, waterPaint);
+
+      // Riak air di sekitar netpot
+      final ripplePhase = (progress * 2.2) % 1.0;
+      final ripplePaint = Paint()
+        ..color = const Color(0xFFBAE6FD)
+            .withValues(alpha: ((1.0 - ripplePhase) * 0.45 * waterAppear).clamp(0.0, 1.0))
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4;
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(cx, waterY + 2),
+          width: 44 + ripplePhase * 68,
+          height: 9 + ripplePhase * 10,
+        ),
+        ripplePaint,
+      );
+    }
+
+    // 3. Akar putih yang tumbuh ke dalam air nutrisi
+    final rootT = Curves.easeOutCubic.transform(_interval(0.08, 0.46));
+    if (rootT > 0) {
+      final rootPaint = Paint()
+        ..color = const Color(0xFFE2E8F0).withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round;
+
+      final rootOffsets = [-12.0, -6.0, 0.0, 6.0, 12.0];
+      for (int i = 0; i < rootOffsets.length; i++) {
+        final dx = rootOffsets[i];
+        final len = (18.0 + (i.isEven ? 7.0 : 3.0)) * rootT;
+        final wave = math.sin(progress * math.pi * 2 + i) * 2.5;
+        final path = Path()
+          ..moveTo(cx + dx * 0.6, potBottomY - 2)
+          ..quadraticBezierTo(
+            cx + dx + wave,
+            potBottomY + len * 0.55,
+            cx + dx * 1.15 - wave * 0.6,
+            potBottomY + len,
+          );
+        canvas.drawPath(path, rootPaint);
+      }
+    }
+
+    // 4. Netpot hidroponik
+    final potScale = Curves.easeOutBack.transform(_interval(0.0, 0.22)).clamp(0.0, 1.15);
+    if (potScale > 0) {
+      canvas.save();
+      canvas.translate(cx, potTopY);
+      canvas.scale(potScale, potScale);
+
+      final potPath = Path()
+        ..moveTo(-22, 0)
+        ..lineTo(22, 0)
+        ..lineTo(15, potBottomY - potTopY)
+        ..lineTo(-15, potBottomY - potTopY)
+        ..close();
+
+      canvas.drawPath(potPath, Paint()..color = const Color(0xFF334155));
+
+      // Bibir atas netpot
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(-25, -4, 50, 6),
+          const Radius.circular(3),
+        ),
+        Paint()..color = const Color(0xFF475569),
+      );
+
+      // Garis jaring netpot
+      final slotPaint = Paint()
+        ..color = const Color(0xFF94A3B8).withValues(alpha: 0.4)
+        ..strokeWidth = 1.2;
+      for (final x in [-10.0, 0.0, 10.0]) {
+        canvas.drawLine(Offset(x, 3), Offset(x * 0.75, potBottomY - potTopY - 2), slotPaint);
+      }
+      canvas.restore();
+    }
+
+    // Goyangan halus alami tanaman
+    final sway = math.sin(progress * math.pi * 3) * 2.5 * _interval(0.35, 1.0);
+
+    // 5. Batang utama & cabang kangkung
+    final mainStemT = Curves.easeOutCubic.transform(_interval(0.14, 0.60));
+    final leftStemT = Curves.easeOutCubic.transform(_interval(0.24, 0.68));
+    final rightStemT = Curves.easeOutCubic.transform(_interval(0.28, 0.72));
+
+    Offset mainTip = Offset(cx, potTopY);
+    Offset leftTip = Offset(cx, potTopY);
+    Offset rightTip = Offset(cx, potTopY);
+
+    if (mainStemT > 0) {
+      mainTip = _drawGrowingStem(
+        canvas: canvas,
+        start: Offset(cx, potTopY - 2),
+        control: Offset(cx - 4 + sway * 0.5, h * 0.48),
+        end: Offset(cx + sway, h * 0.22),
+        t: mainStemT,
+        strokeWidth: 4.2,
+        color: const Color(0xFF10B981),
+      );
+    }
+
+    if (leftStemT > 0) {
+      leftTip = _drawGrowingStem(
+        canvas: canvas,
+        start: Offset(cx - 2, potTopY - 6),
+        control: Offset(cx - 22 + sway * 0.4, h * 0.54),
+        end: Offset(cx - 40 + sway * 0.9, h * 0.34),
+        t: leftStemT,
+        strokeWidth: 3.3,
+        color: const Color(0xFF059669),
+      );
+    }
+
+    if (rightStemT > 0) {
+      rightTip = _drawGrowingStem(
+        canvas: canvas,
+        start: Offset(cx + 2, potTopY - 6),
+        control: Offset(cx + 24 + sway * 0.4, h * 0.52),
+        end: Offset(cx + 42 + sway * 0.9, h * 0.32),
+        t: rightStemT,
+        strokeWidth: 3.3,
+        color: const Color(0xFF059669),
+      );
+    }
+
+    // 6. Daun-daun kangkung mekar bertahap
+    // Daun bawah pada batang utama
+    if (mainStemT > 0.45) {
+      final nodeLower = _quadPoint(
+        Offset(cx, potTopY - 2),
+        Offset(cx - 4 + sway * 0.5, h * 0.48),
+        Offset(cx + sway, h * 0.22),
+        0.48,
+      );
+      _drawKangkungLeaf(
+        canvas,
+        nodeLower,
+        -math.pi * 0.76,
+        34,
+        13,
+        _interval(0.36, 0.66),
+        const Color(0xFF10B981),
+      );
+      _drawKangkungLeaf(
+        canvas,
+        nodeLower,
+        -math.pi * 0.24,
+        34,
+        13,
+        _interval(0.40, 0.70),
+        const Color(0xFF34D399),
+      );
+    }
+
+    // Daun cabang kiri
+    if (leftStemT > 0.6) {
+      _drawKangkungLeaf(
+        canvas,
+        leftTip,
+        -math.pi * 0.80,
+        38,
+        14,
+        _interval(0.48, 0.78),
+        const Color(0xFF10B981),
+      );
+      _drawKangkungLeaf(
+        canvas,
+        leftTip,
+        -math.pi * 0.52,
+        32,
+        12,
+        _interval(0.54, 0.84),
+        const Color(0xFF34D399),
+      );
+    }
+
+    // Daun cabang kanan
+    if (rightStemT > 0.6) {
+      _drawKangkungLeaf(
+        canvas,
+        rightTip,
+        -math.pi * 0.20,
+        38,
+        14,
+        _interval(0.50, 0.80),
+        const Color(0xFF10B981),
+      );
+      _drawKangkungLeaf(
+        canvas,
+        rightTip,
+        -math.pi * 0.48,
+        32,
+        12,
+        _interval(0.56, 0.86),
+        const Color(0xFF34D399),
+      );
+    }
+
+    // Pucuk daun atas (mahkota)
+    if (mainStemT > 0.75) {
+      _drawKangkungLeaf(
+        canvas,
+        mainTip,
+        -math.pi * 0.66,
+        36,
+        13.5,
+        _interval(0.58, 0.88),
+        const Color(0xFF34D399),
+      );
+      _drawKangkungLeaf(
+        canvas,
+        mainTip,
+        -math.pi * 0.34,
+        36,
+        13.5,
+        _interval(0.60, 0.90),
+        const Color(0xFF34D399),
+      );
+      _drawKangkungLeaf(
+        canvas,
+        mainTip,
+        -math.pi * 0.50,
+        34,
+        13,
+        _interval(0.65, 0.94),
+        const Color(0xFF6EE7B7),
+      );
+    }
+
+    // 7. Partikel kilau kesegaran saat tanaman selesai tumbuh
+    final sparkleT = _interval(0.62, 1.0);
+    if (sparkleT > 0) {
+      final sparkles = [
+        Offset(cx - 56, h * 0.28 - sparkleT * 10),
+        Offset(cx + 58, h * 0.26 - sparkleT * 12),
+        Offset(cx - 26, h * 0.14 - sparkleT * 8),
+        Offset(cx + 30, h * 0.16 - sparkleT * 9),
+        Offset(cx, h * 0.08 - sparkleT * 6),
+      ];
+      for (int i = 0; i < sparkles.length; i++) {
+        final alpha = (math.sin(sparkleT * math.pi) * 0.9).clamp(0.0, 1.0);
+        final r = 2.2 + (i.isEven ? 1.4 : 0.6);
+        final p = Paint()
+          ..color = (i.isEven ? const Color(0xFFA7F3D0) : const Color(0xFF7DD3FC))
+              .withValues(alpha: alpha);
+        canvas.drawCircle(sparkles[i], r, p);
+      }
+    }
+  }
+
+  Offset _quadPoint(Offset p0, Offset p1, Offset p2, double t) {
+    final u = 1 - t;
+    return Offset(
+      u * u * p0.dx + 2 * u * t * p1.dx + t * t * p2.dx,
+      u * u * p0.dy + 2 * u * t * p1.dy + t * t * p2.dy,
+    );
+  }
+
+  Offset _drawGrowingStem({
+    required Canvas canvas,
+    required Offset start,
+    required Offset control,
+    required Offset end,
+    required double t,
+    required double strokeWidth,
+    required Color color,
+  }) {
+    final steps = 18;
+    final path = Path()..moveTo(start.dx, start.dy);
+    Offset last = start;
+    for (int i = 1; i <= steps; i++) {
+      final f = (i / steps) * t;
+      last = _quadPoint(start, control, end, f);
+      path.lineTo(last.dx, last.dy);
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth
+        ..strokeCap = StrokeCap.round,
+    );
+    return last;
+  }
+
+  void _drawKangkungLeaf(
+    Canvas canvas,
+    Offset origin,
+    double angle,
+    double length,
+    double width,
+    double rawProgress,
+    Color color,
+  ) {
+    if (rawProgress <= 0) return;
+    final scale = Curves.easeOutBack.transform(rawProgress).clamp(0.0, 1.2);
+
+    canvas.save();
+    canvas.translate(origin.dx, origin.dy);
+    canvas.rotate(angle);
+    canvas.scale(scale, scale);
+
+    // Bentuk daun kangkung meruncing (lanceolate / arrow)
+    final leafPath = Path()
+      ..moveTo(0, 0)
+      ..cubicTo(length * 0.22, -width * 0.95, length * 0.65, -width * 0.55, length, 0)
+      ..cubicTo(length * 0.65, width * 0.55, length * 0.22, width * 0.95, 0, 0)
+      ..close();
+
+    canvas.drawPath(leafPath, Paint()..color = color);
+
+    // Tulang daun di tengah
+    canvas.drawLine(
+      const Offset(2, 0),
+      Offset(length * 0.82, 0),
+      Paint()
+        ..color = const Color(0xFFD1FAE5).withValues(alpha: 0.65)
+        ..strokeWidth = 1.1
+        ..strokeCap = StrokeCap.round,
+    );
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _HydroPlantPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }
 
 class _CameraError extends StatelessWidget {
