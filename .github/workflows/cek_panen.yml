@@ -22,7 +22,7 @@ jobs:
       - name: Siapkan Service Account
         env:
           FIREBASE_KEY: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-        run: printf '%s' "$FIREBASE_KEY" > serviceAccountKey.json
+        run: printf '%s' "$FIREBASE_KEY" > hydrosmart_app/serviceAccountKey.json
 
       - name: Jalankan Pengecekan Panen
-        run: python scripts/cek_panen_fcm.py
+        run: python hydrosmart_app/scripts/cek_panen_fcm.py
