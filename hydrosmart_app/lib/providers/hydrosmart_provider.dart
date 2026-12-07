@@ -40,6 +40,7 @@ class HydroSmartProvider
   Timer? _thresholdWriteTimer;
   Timer? _historyRefreshTimer;
   Timer? _espStatusTimer;
+  Timer? _nutrisiOffTimer; // [BARU] timer auto-mati pompa nutrisi
   int? _espHeartbeatSeconds;
   bool _hasControlMode = false;
   bool _historyFetchInProgress = false;
@@ -50,11 +51,11 @@ class HydroSmartProvider
   DateTime? _plantingStartDate;
   HarvestPrediction? _harvestPrediction;
 
-  // [BARU] Status masing-masing pompa
+  // Status masing-masing pompa
   bool _pumpA = false;
   bool _pumpB = false;
 
-  // [BARU] Status pompa untuk dashboard (nutrisi A+B dan air baku)
+  // Status pompa untuk dashboard (nutrisi A+B dan air baku)
   bool _pumpNutrisi = false;
   bool _pumpAir = false;
   int _nutrisiNilai = 20; // detik
@@ -200,11 +201,10 @@ class HydroSmartProvider
     );
   }
 
-  // [BARU]
   bool get pumpA => _pumpA;
   bool get pumpB => _pumpB;
 
-  // [BARU] Dipakai oleh dashboard_screen.dart
+  // Dipakai oleh dashboard_screen.dart
   bool get pumpNutrisi => _pumpNutrisi;
   bool get pumpAir => _pumpAir;
   int get nutrisiNilai => _nutrisiNilai;
@@ -253,7 +253,7 @@ class HydroSmartProvider
     _db,
   );
 
-  // [BARU] Referensi ke node hydrosmart/kontrol
+  // Referensi ke node hydrosmart/kontrol
   DatabaseReference get _kontrolRef => _db.ref(
     'hydrosmart/kontrol',
   );
@@ -495,7 +495,6 @@ class HydroSmartProvider
             'mulai':
                 selectedDate.millisecondsSinceEpoch ~/
                 1000,
-            'notif_panen_terkirim': false,
           });
       return true;
     } catch (
@@ -553,7 +552,7 @@ class HydroSmartProvider
               'pompa': false,
               'pompa_a': false,
               'pompa_b': false,
-              // [BARU] matikan juga pompa nutrisi & air baku saat kembali ke AUTO
+              // matikan juga pompa nutrisi & air baku saat kembali ke AUTO
               'pompa_nutrisi': false,
               'pompa_air': false,
             },
@@ -561,10 +560,11 @@ class HydroSmartProvider
       _hasControlMode = true;
       if (newMode ==
           'AUTO') {
+        _cancelNutrisiTimer(); // [BARU]
         _pumpA = false;
         _pumpB = false;
-        _pumpNutrisi = false; // [BARU]
-        _pumpAir = false; // [BARU]
+        _pumpNutrisi = false;
+        _pumpAir = false;
       }
       _sensorData = SensorData(
         tdsPpm: _sensorData.tdsPpm,
@@ -652,7 +652,68 @@ class HydroSmartProvider
     }
   }
 
-  // ─────────── [BARU] POMPA NUTRISI & AIR BAKU (untuk dashboard) ───────────
+  // ─────────── POMPA NUTRISI & AIR BAKU (untuk dashboard) ───────────
+
+  // [BARU] Mulai hitung mundur; saat habis, pompa nutrisi dimatikan otomatis.
+  void _startNutrisiTimer() {
+    _nutrisiOffTimer?.cancel();
+    _nutrisiOffTimer = Timer(
+      Duration(
+        seconds: _nutrisiNilai,
+      ),
+      () {
+        _nutrisiOffTimer = null;
+        unawaited(
+          _autoOffNutrisi(),
+        );
+      },
+    );
+  }
+
+  // [BARU]
+  void _cancelNutrisiTimer() {
+    _nutrisiOffTimer?.cancel();
+    _nutrisiOffTimer = null;
+  }
+
+  // [BARU] Dipanggil saat durasi habis.
+  Future<
+    void
+  >
+  _autoOffNutrisi() async {
+    if (!_pumpNutrisi) return;
+    if (_currentRole ==
+        UserRole.penampil)
+      return;
+
+    try {
+      await _kontrolRef.update({
+        'pompa': false,
+        'pompa_nutrisi': false,
+        'pompa_a': false,
+        'pompa_b': false,
+      });
+      _pumpNutrisi = false;
+      _pumpA = false;
+      _pumpB = false;
+      _sensorData = SensorData(
+        tdsPpm: _sensorData.tdsPpm,
+        waterLevelPct: _sensorData.waterLevelPct,
+        pumpStatus: 'OFF',
+        mode: _sensorData.mode,
+        isOnline: _sensorData.isOnline,
+        lastUpdated: DateTime.now(),
+      );
+      notifyListeners();
+    } catch (
+      e
+    ) {
+      debugPrint(
+        'Error mematikan pompa nutrisi otomatis: $e',
+      );
+    }
+  }
+
   Future<
     void
   >
@@ -677,6 +738,11 @@ class HydroSmartProvider
       _pumpNutrisi = next;
       _pumpA = next;
       _pumpB = next;
+      if (next) {
+        _startNutrisiTimer(); // [BARU] mulai hitung mundur
+      } else {
+        _cancelNutrisiTimer(); // [BARU] dimatikan manual
+      }
       _sensorData = SensorData(
         tdsPpm: _sensorData.tdsPpm,
         waterLevelPct: _sensorData.waterLevelPct,
@@ -920,7 +986,7 @@ class HydroSmartProvider
                     data['batas_atas'],
                   );
 
-                  // [BARU] Status pompa nutrisi, air baku, dan durasi nutrisi
+                  // Status pompa nutrisi, air baku, dan durasi nutrisi
                   final bool kNutrisi =
                       _boolean(
                         data['pompa_nutrisi'],
@@ -984,7 +1050,7 @@ class HydroSmartProvider
                       b !=
                           _pumpB;
 
-                  // [BARU] Deteksi perubahan nutrisi / air / durasi
+                  // Deteksi perubahan nutrisi / air / durasi
                   final int newDurasi =
                       kDurasi !=
                           null
@@ -1000,9 +1066,26 @@ class HydroSmartProvider
                           _pumpAir ||
                       newDurasi !=
                           _nutrisiNilai;
+
+                  // [BARU] Sinkronkan timer auto-mati dengan status di Firebase
+                  final bool nutrisiBaruMenyala =
+                      kNutrisi &&
+                      !_pumpNutrisi;
+                  _nutrisiNilai = newDurasi;
+                  if (nutrisiBaruMenyala) {
+                    _pumpNutrisi = true;
+                    if (_currentRole !=
+                            UserRole.penampil &&
+                        _nutrisiOffTimer ==
+                            null) {
+                      _startNutrisiTimer();
+                    }
+                  } else if (!kNutrisi) {
+                    _cancelNutrisiTimer();
+                  }
+
                   _pumpNutrisi = kNutrisi;
                   _pumpAir = kAir;
-                  _nutrisiNilai = newDurasi;
 
                   if (modeChanged ||
                       pumpChanged ||
@@ -1121,6 +1204,7 @@ class HydroSmartProvider
   @override
   void dispose() {
     _thresholdWriteTimer?.cancel();
+    _nutrisiOffTimer?.cancel(); // [BARU]
     _firebaseSubscription?.cancel();
     _kontrolSubscription?.cancel();
     _historyRefreshTimer?.cancel();

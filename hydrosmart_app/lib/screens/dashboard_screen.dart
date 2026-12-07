@@ -289,96 +289,36 @@ class _DashboardScreenState
     final lowWater =
         sensor.waterLevelPct <
         provider.minWaterLevel;
-    final pumpOn = sensor.pumpStatus.contains(
-      'ON',
-    );
 
-    return Column(
-      children: [
-        SizedBox(
-          height: 132,
-          child: Row(
-            children: [
-              Expanded(
-                child: _sensorCard(
-                  'Nutrisi TDS',
-                  '${sensor.tdsPpm.toStringAsFixed(0)} ppm',
-                  Icons.bolt,
-                  _blue,
-                  'Target: 600 - 800 ppm',
-                ),
-              ),
-              const SizedBox(
-                width: 10,
-              ),
-              Expanded(
-                child: _sensorCard(
-                  'Level Air',
-                  '${sensor.waterLevelPct.toStringAsFixed(1)}%',
-                  Icons.water_drop,
-                  lowWater
-                      ? Colors.redAccent
-                      : _green,
-                  'Batas: ${provider.minWaterLevel.toInt()}% - ${provider.maxWaterLevel.toInt()}%',
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(
-          height: 8,
-        ),
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: 12,
-            vertical: 8,
-          ),
-          decoration: BoxDecoration(
-            color:
-                (pumpOn
-                        ? _green
-                        : Colors.grey)
-                    .withValues(
-                      alpha: 0.08,
-                    ),
-            borderRadius: BorderRadius.circular(
-              12,
+    return SizedBox(
+      height: 132,
+      child: Row(
+        children: [
+          Expanded(
+            child: _sensorCard(
+              'Nutrisi TDS',
+              '${sensor.tdsPpm.toStringAsFixed(0)} ppm',
+              Icons.bolt,
+              _blue,
+              'Target: 600 - 800 ppm',
             ),
           ),
-          child: Row(
-            children: [
-              Icon(
-                Icons.power,
-                size: 16,
-                color: pumpOn
-                    ? _green
-                    : Colors.grey,
-              ),
-              const SizedBox(
-                width: 8,
-              ),
-              const Text(
-                'Status Pompa',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.grey,
-                ),
-              ),
-              const Spacer(),
-              Text(
-                sensor.pumpStatus,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: pumpOn
-                      ? _green
-                      : Colors.grey,
-                ),
-              ),
-            ],
+          const SizedBox(
+            width: 10,
           ),
-        ),
-      ],
+          Expanded(
+            child: _sensorCard(
+              'Level Air',
+              '${sensor.waterLevelPct.toStringAsFixed(1)}%',
+              Icons.water_drop,
+              lowWater
+                  ? Colors.redAccent
+                  : _green,
+              'Batas: ${provider.minWaterLevel.toInt()}% - ${provider.maxWaterLevel.toInt()}%',
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -715,7 +655,7 @@ class _DashboardScreenState
 }
 
 // ════════════════════════════════════════════════════════════════════
-//  WIDGET KONTROL POMPA (versi ringkas)
+//  WIDGET KONTROL POMPA (versi ringkas, tombol posisi tetap)
 // ════════════════════════════════════════════════════════════════════
 const _kGreen = Color(
   0xFF059669,
@@ -814,6 +754,7 @@ class _StatusPill
       ),
       child: Text(
         text,
+        maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           fontSize: 11,
@@ -918,25 +859,35 @@ class _AirCard
       color: _kGreen,
       child: Row(
         children: [
-          const Text(
-            'Air baku',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: _kInk,
+          Expanded(
+            child: Row(
+              children: [
+                const Text(
+                  'Air baku',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: _kInk,
+                  ),
+                ),
+                const SizedBox(
+                  width: 8,
+                ),
+                Flexible(
+                  child: _StatusPill(
+                    text: on
+                        ? 'Menyala'
+                        : 'Mati',
+                    active: on,
+                    color: _kGreen,
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(
             width: 8,
           ),
-          _StatusPill(
-            text: on
-                ? 'Menyala'
-                : 'Mati',
-            active: on,
-            color: _kGreen,
-          ),
-          const Spacer(),
           _PowerButton(
             active: on,
             enabled: enabled,
@@ -1075,34 +1026,42 @@ class _NutrisiCardState
         children: [
           Row(
             children: [
-              const Text(
-                'Nutrisi A + B',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  color: _kInk,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Text(
+                      'Nutrisi A + B',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: _kInk,
+                      ),
+                    ),
+                    const SizedBox(
+                      width: 8,
+                    ),
+                    Flexible(
+                      child: _StatusPill(
+                        text: on
+                            ? 'Menyala · $_left dtk'
+                            : 'Mati',
+                        active: on,
+                        color: _kBlue,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(
                 width: 8,
               ),
-              Flexible(
-                child: _StatusPill(
-                  text: on
-                      ? 'Menyala · $_left dtk'
-                      : 'Mati',
-                  active: on,
-                  color: _kBlue,
-                ),
-              ),
-              const Spacer(),
               _PowerButton(
                 active: on,
                 enabled: widget.enabled,
                 color: _kBlue,
                 progress: on
                     ? progress
-                    : 0,
+                    : null,
                 onTap: p.togglePumpNutrisi,
               ),
             ],
