@@ -1,12 +1,16 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Tambahan Izin Kamera dan Fitur ARCore untuk Modul AR -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
     <application
         android:label="hydrosmart_app"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="hydrosmart_panen_channel" />
         
         <!-- Tambahan Konfigurasi ARCore -->
         <meta-data android:name="com.google.ar.core" android:value="optional" />

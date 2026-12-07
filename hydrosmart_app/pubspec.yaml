@@ -45,6 +45,8 @@ dependencies:
   path: ^1.9.1
   table_calendar: ^3.3.0
   intl: ^0.20.3
+  firebase_messaging: ^15.2.10
+  flutter_local_notifications: 19.4.2
 
 dev_dependencies:
   flutter_test:

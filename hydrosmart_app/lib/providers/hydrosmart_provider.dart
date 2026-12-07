@@ -495,6 +495,7 @@ class HydroSmartProvider
             'mulai':
                 selectedDate.millisecondsSinceEpoch ~/
                 1000,
+            'notif_panen_terkirim': false,
           });
       return true;
     } catch (

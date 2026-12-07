@@ -187,6 +187,7 @@ class BatchAktifRepository {
       'mulai': mulaiEpochSec,
       'status': 'berjalan',
       'sumber': 'aplikasi',
+      'notif_panen_terkirim': false,
     }),
   );
 
