@@ -300,7 +300,7 @@ class _DashboardScreenState
               '${sensor.tdsPpm.toStringAsFixed(0)} ppm',
               Icons.bolt,
               _blue,
-              'Target: 600 - 800 ppm',
+              'Target: 800 - 1400 ppm',
             ),
           ),
           const SizedBox(
@@ -957,7 +957,7 @@ class _NutrisiCardState
   }
 
   // Hitung mundur lokal mengikuti status pompa_nutrisi dari Firebase.
-  // Pompa dimatikan oleh ESP32 (atau tombol), lalu tampilan ikut berubah.
+  // Pompa dimatikan otomatis oleh provider (atau tombol), lalu tampilan ikut berubah.
   void _syncTimer() {
     final on = widget.provider.pumpNutrisi;
     if (on &&
