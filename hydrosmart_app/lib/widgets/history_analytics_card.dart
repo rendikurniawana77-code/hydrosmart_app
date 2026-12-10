@@ -27,6 +27,12 @@ const _grid = Color(
   0xFFE5EDF1,
 );
 
+// Rentang target nutrisi (TDS) yang ditampilkan sebagai pita hijau di grafik.
+const double
+_tdsTargetMin = 800;
+const double
+_tdsTargetMax = 1400;
+
 class HistoryAnalyticsCard
     extends
         StatefulWidget {
@@ -317,11 +323,13 @@ class _HistoryAnalyticsCardState
           ? 20.0
           : 2.0,
     );
+
+    // Sumbu Y selalu memuat seluruh rentang target (+200 ppm ruang di tiap sisi).
     final rawMinY = isTds
         ? math.min(
             low -
                 padding,
-            targetTdsMinimumPpm -
+            _tdsTargetMin -
                 200,
           )
         : math.max(
@@ -333,7 +341,7 @@ class _HistoryAnalyticsCardState
         ? math.max(
             high +
                 padding,
-            targetTdsMaximumPpm +
+            _tdsTargetMax +
                 200,
           )
         : math.min(
@@ -341,6 +349,7 @@ class _HistoryAnalyticsCardState
             high +
                 padding,
           );
+
     // Jarak label: makin besar rentang nilai, makin renggang (maks ~6 label).
     final yStep = isTds
         ? ((rawMaxY -
@@ -349,6 +358,7 @@ class _HistoryAnalyticsCardState
               ? 400.0
               : 200.0)
         : 20.0;
+
     // Bulatkan ke kelipatan interval supaya label min/max tidak menimpa label lain.
     final minY = math.max(
       0.0,
@@ -363,10 +373,12 @@ class _HistoryAnalyticsCardState
             .ceilToDouble() *
         yStep;
     if (maxY <=
-        minY)
+        minY) {
       maxY =
           minY +
           yStep;
+    }
+
     final end = DateTime.now();
     final start = end.subtract(
       widget.range.duration,
@@ -411,8 +423,8 @@ class _HistoryAnalyticsCardState
           ? RangeAnnotations(
               horizontalRangeAnnotations: [
                 HorizontalRangeAnnotation(
-                  y1: targetTdsMinimumPpm,
-                  y2: targetTdsMaximumPpm,
+                  y1: _tdsTargetMin,
+                  y2: _tdsTargetMax,
                   color: _green.withValues(
                     alpha: 0.14,
                   ),

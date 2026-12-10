@@ -111,7 +111,7 @@ class _MainNavigationScreenState
     return Scaffold(
       appBar: AppBar(
         title: const Text(
-          'HydroSmart v2.0',
+          'HydroSmart',
           style: TextStyle(
             fontWeight: FontWeight.bold,
             fontSize: 18,
