@@ -101,13 +101,6 @@ class _MainNavigationScreenState
   Widget build(
     BuildContext context,
   ) {
-    final provider =
-        Provider.of<
-          HydroSmartProvider
-        >(
-          context,
-        );
-
     return Scaffold(
       appBar: AppBar(
         title: const Text(
@@ -128,39 +121,16 @@ class _MainNavigationScreenState
               right: 12.0,
             ),
             child:
-                DropdownButton<
-                  UserRole
-                >(
-                  value: provider.currentRole,
-                  underline: const SizedBox(),
-                  items: UserRole.values.map((
-                    role,
-                  ) {
-                    return DropdownMenuItem(
-                      value: role,
-                      child: Text(
-                        role.name.toUpperCase(),
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: Color(
-                            0xFF0284C7,
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                  onChanged:
-                      (
-                        role,
-                      ) {
-                        if (role !=
-                            null)
-                          provider.setRole(
-                            role,
-                          );
-                      },
+                const Center(
+              child: Text(
+                'ADMIN',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF0284C7),
                 ),
+              ),
+            ),
           ),
         ],
       ),

@@ -44,9 +44,7 @@ class _DashboardScreenState
         .watch<
           HydroSmartProvider
         >();
-    final canControl =
-        provider.currentRole !=
-        UserRole.penampil;
+    const canControl = true;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -421,9 +419,6 @@ class _DashboardScreenState
     required bool canEdit,
   }) {
     final date = provider.plantingStartDate;
-    final isAdmin =
-        provider.currentRole.name.toLowerCase() ==
-        'admin';
     return Container(
       padding: const EdgeInsets.fromLTRB(
         14,
@@ -493,12 +488,10 @@ class _DashboardScreenState
             ),
           ),
           IconButton(
-            tooltip: isAdmin
-                ? 'Atur tanggal tanam & panen'
-                : 'Lihat kalender tanam',
+            tooltip: 'Atur tanggal tanam & panen',
             onPressed: () => showBatchCalendarDialog(
               context,
-              isAdmin: isAdmin,
+              isAdmin: true,
             ),
             icon: const Icon(
               Icons.edit_calendar_outlined,

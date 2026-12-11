@@ -10,16 +10,9 @@ import '../models/telemetry_sample.dart'; // riwayat untuk grafik
 import '../repositories/hydro_repository.dart';
 import '../repositories/telemetry_cache.dart';
 
-enum UserRole {
-  penampil,
-  operator,
-  admin,
-}
-
 class HydroSmartProvider
     extends
         ChangeNotifier {
-  UserRole _currentRole = UserRole.admin;
   late SensorData _sensorData;
   StreamSubscription<
     DatabaseEvent
@@ -75,7 +68,6 @@ class HydroSmartProvider
   bool _historyLoading = false;
   String? _historyError;
 
-  UserRole get currentRole => _currentRole;
   SensorData get sensorData => _sensorData;
   bool get isEspOnline {
     final heartbeat = _espHeartbeatSeconds;
@@ -257,13 +249,6 @@ class HydroSmartProvider
   DatabaseReference get _kontrolRef => _db.ref(
     'hydrosmart/kontrol',
   );
-
-  void setRole(
-    UserRole role,
-  ) {
-    _currentRole = role;
-    notifyListeners();
-  }
 
   void setLowerWaterThreshold(
     double value,
@@ -530,9 +515,6 @@ class HydroSmartProvider
   setMode(
     String requestedMode,
   ) async {
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
     final newMode = requestedMode.toUpperCase();
     if (newMode !=
             'AUTO' &&
@@ -613,9 +595,6 @@ class HydroSmartProvider
   _setPumps(
     bool enabled,
   ) async {
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -682,9 +661,6 @@ class HydroSmartProvider
   >
   _autoOffNutrisi() async {
     if (!_pumpNutrisi) return;
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
 
     try {
       await _kontrolRef.update({
@@ -718,9 +694,6 @@ class HydroSmartProvider
     void
   >
   togglePumpNutrisi() async {
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -767,9 +740,6 @@ class HydroSmartProvider
     void
   >
   togglePumpAir() async {
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -796,10 +766,6 @@ class HydroSmartProvider
   setNutrisiDurasi(
     int detik,
   ) async {
-    if (_currentRole ==
-        UserRole.penampil)
-      return;
-
     final value = detik.clamp(
       1,
       300,
@@ -1074,10 +1040,8 @@ class HydroSmartProvider
                   _nutrisiNilai = newDurasi;
                   if (nutrisiBaruMenyala) {
                     _pumpNutrisi = true;
-                    if (_currentRole !=
-                            UserRole.penampil &&
-                        _nutrisiOffTimer ==
-                            null) {
+                    if (_nutrisiOffTimer ==
+                        null) {
                       _startNutrisiTimer();
                     }
                   } else if (!kNutrisi) {
