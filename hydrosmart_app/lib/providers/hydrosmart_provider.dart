@@ -208,6 +208,18 @@ class HydroSmartProvider
     _history,
   );
 
+  // ─────────── Hak akses peran (Admin = true, Penampil = false) ───────────
+  bool _canControl = true;
+  bool get canControl => _canControl;
+
+  /// Dipanggil dari ChangeNotifierProxyProvider saat peran berubah.
+  /// Sengaja tanpa notifyListeners() karena dipanggil saat build.
+  void setCanControl(
+    bool value,
+  ) {
+    _canControl = value;
+  }
+
   HydroSmartProvider() {
     _sensorData = SensorData(
       tdsPpm: 0,
@@ -253,6 +265,7 @@ class HydroSmartProvider
   void setLowerWaterThreshold(
     double value,
   ) {
+    if (!_canControl) return;
     _minWaterLevel = value;
     _scheduleThresholdWrite();
     notifyListeners();
@@ -261,6 +274,7 @@ class HydroSmartProvider
   void setUpperWaterThreshold(
     double value,
   ) {
+    if (!_canControl) return;
     _maxWaterLevel = value;
     _scheduleThresholdWrite();
     notifyListeners();
@@ -462,6 +476,7 @@ class HydroSmartProvider
   setPlantingDate(
     DateTime date,
   ) async {
+    if (!_canControl) return false;
     final selectedDate = DateTime(
       date.year,
       date.month,
@@ -515,6 +530,7 @@ class HydroSmartProvider
   setMode(
     String requestedMode,
   ) async {
+    if (!_canControl) return;
     final newMode = requestedMode.toUpperCase();
     if (newMode !=
             'AUTO' &&
@@ -595,6 +611,7 @@ class HydroSmartProvider
   _setPumps(
     bool enabled,
   ) async {
+    if (!_canControl) return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -660,6 +677,7 @@ class HydroSmartProvider
     void
   >
   _autoOffNutrisi() async {
+    if (!_canControl) return;
     if (!_pumpNutrisi) return;
 
     try {
@@ -694,6 +712,7 @@ class HydroSmartProvider
     void
   >
   togglePumpNutrisi() async {
+    if (!_canControl) return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -740,6 +759,7 @@ class HydroSmartProvider
     void
   >
   togglePumpAir() async {
+    if (!_canControl) return;
     if (_sensorData.mode ==
         'AUTO')
       return;
@@ -766,6 +786,7 @@ class HydroSmartProvider
   setNutrisiDurasi(
     int detik,
   ) async {
+    if (!_canControl) return;
     final value = detik.clamp(
       1,
       300,

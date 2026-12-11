@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/hydrosmart_provider.dart';
+import '../providers/role_provider.dart';
 import '../widgets/history_analytics_card.dart';
 import '../widgets/harvest_prediction_card.dart';
 import '../widgets/batch_calendar_dialog.dart';
@@ -44,7 +45,12 @@ class _DashboardScreenState
         .watch<
           HydroSmartProvider
         >();
-    const canControl = true;
+    // Admin = boleh kontrol; Penampil = hanya melihat.
+    final canControl = context
+        .watch<
+          RoleProvider
+        >()
+        .isAdmin;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -224,6 +230,31 @@ class _DashboardScreenState
             ),
             _buildControlPanel(
               provider,
+            ),
+          ] else ...[
+            const SizedBox(
+              height: 8,
+            ),
+            const Row(
+              children: [
+                Icon(
+                  Icons.visibility,
+                  size: 14,
+                  color: Colors.white70,
+                ),
+                SizedBox(
+                  width: 6,
+                ),
+                Expanded(
+                  child: Text(
+                    'Mode Penampil: hanya melihat, kontrol pompa dinonaktifkan.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: Colors.white70,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ],
@@ -488,13 +519,17 @@ class _DashboardScreenState
             ),
           ),
           IconButton(
-            tooltip: 'Atur tanggal tanam & panen',
+            tooltip: canEdit
+                ? 'Atur tanggal tanam & panen'
+                : 'Lihat kalender tanam & panen',
             onPressed: () => showBatchCalendarDialog(
               context,
-              isAdmin: true,
+              isAdmin: canEdit,
             ),
-            icon: const Icon(
-              Icons.edit_calendar_outlined,
+            icon: Icon(
+              canEdit
+                  ? Icons.edit_calendar_outlined
+                  : Icons.calendar_month_outlined,
             ),
             color: _green,
           ),

@@ -5,31 +5,114 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'firebase_options.dart';
 
 import 'providers/hydrosmart_provider.dart';
+import 'providers/role_provider.dart';
 import 'services/fcm_service.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/ar_monitoring_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/role_gate_screen.dart';
 
 void
 main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await Firebase.initializeApp(
-    options: DefaultFirebaseOptions.currentPlatform,
-  );
-  FirebaseMessaging.onBackgroundMessage(
-    firebaseMessagingBackgroundHandler,
-  );
-  await FcmService().init();
+  try {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    ).timeout(
+      const Duration(
+        seconds: 10,
+      ),
+    );
+    FirebaseMessaging.onBackgroundMessage(
+      firebaseMessagingBackgroundHandler,
+    );
+  } catch (
+    e
+  ) {
+    debugPrint(
+      'Inisialisasi Firebase gagal: $e',
+    );
+  }
 
   runApp(
-    ChangeNotifierProvider(
-      create:
-          (
-            _,
-          ) => HydroSmartProvider(),
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<
+          RoleProvider
+        >(
+          create:
+              (
+                _,
+              ) => RoleProvider(),
+        ),
+        // Provider data ikut peran: Penampil = tidak boleh menulis ke Firebase.
+        ChangeNotifierProxyProvider<
+          RoleProvider,
+          HydroSmartProvider
+        >(
+          create:
+              (
+                _,
+              ) => HydroSmartProvider(),
+          update:
+              (
+                _,
+                role,
+                provider,
+              ) {
+                provider!.setCanControl(
+                  role.isAdmin,
+                );
+                return provider;
+              },
+        ),
+      ],
       child: const HydroSmartApp(),
     ),
   );
+
+  // FCM tidak boleh menahan tampilan awal (bisa lambat/gagal tanpa internet
+  // atau tanpa Google Play Services), jadi dijalankan di latar belakang.
+  FcmService()
+      .init()
+      .timeout(
+        const Duration(
+          seconds: 20,
+        ),
+      )
+      .catchError((
+        Object e,
+      ) {
+        debugPrint(
+          'Inisialisasi FCM gagal: $e',
+        );
+      });
+}
+
+/// Menentukan layar awal berdasarkan peran: belum masuk -> pilih peran.
+class _RoleRouter
+    extends
+        StatelessWidget {
+  const _RoleRouter();
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    final role = context
+        .watch<
+          RoleProvider
+        >();
+    if (!role.isLoaded) {
+      return const Scaffold(
+        body: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    }
+    if (!role.isLoggedIn) return const RoleGateScreen();
+    return const MainNavigationScreen();
+  }
 }
 
 class HydroSmartApp
@@ -62,7 +145,7 @@ class HydroSmartApp
           ),
         ),
       ),
-      home: const MainNavigationScreen(),
+      home: const _RoleRouter(),
     );
   }
 }
@@ -116,21 +199,110 @@ class _MainNavigationScreenState
         ),
         elevation: 1,
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(
-              right: 12.0,
-            ),
-            child:
-                const Center(
-              child: Text(
-                'ADMIN',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF0284C7),
-                ),
-              ),
-            ),
+          Builder(
+            builder:
+                (
+                  context,
+                ) {
+                  final role = context
+                      .watch<
+                        RoleProvider
+                      >();
+                  final isAdmin = role.isAdmin;
+                  final color = isAdmin
+                      ? const Color(
+                          0xFF0284C7,
+                        )
+                      : const Color(
+                          0xFF059669,
+                        );
+                  return PopupMenuButton<
+                    String
+                  >(
+                    tooltip: 'Peran & keluar',
+                    onSelected:
+                        (
+                          value,
+                        ) {
+                          if (value ==
+                              'logout') {
+                            context
+                                .read<
+                                  RoleProvider
+                                >()
+                                .logout();
+                          }
+                        },
+                    itemBuilder:
+                        (
+                          _,
+                        ) => const [
+                          PopupMenuItem<
+                            String
+                          >(
+                            value: 'logout',
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.logout,
+                                  size: 18,
+                                ),
+                                SizedBox(
+                                  width: 8,
+                                ),
+                                Text(
+                                  'Keluar / ganti peran',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        right: 12.0,
+                      ),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: color.withValues(
+                              alpha: 0.12,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              20,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isAdmin
+                                    ? Icons.admin_panel_settings
+                                    : Icons.visibility,
+                                size: 14,
+                                color: color,
+                              ),
+                              const SizedBox(
+                                width: 4,
+                              ),
+                              Text(
+                                role.label,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: color,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
           ),
         ],
       ),

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../models/hydro_control.dart';
 import '../models/hydro_latest.dart';
 import '../providers/hydrosmart_provider.dart';
+import '../providers/role_provider.dart';
 import '../repositories/hydro_repository.dart';
 
 class SettingsScreen
@@ -317,6 +318,14 @@ class _SettingsScreenState
     void
   >
   _resetError() async {
+    if (!Provider.of<
+          RoleProvider
+        >(
+          context,
+          listen: false,
+        )
+        .isAdmin)
+      return;
     if (_isBusy ||
         !_isOnline ||
         _latest?.galat !=
@@ -465,6 +474,14 @@ class _SettingsScreenState
   _calibrate(
     String command,
   ) async {
+    if (!Provider.of<
+          RoleProvider
+        >(
+          context,
+          listen: false,
+        )
+        .isAdmin)
+      return;
     if (_isBusy ||
         !_isOnline ||
         _latest?.pompa ==
@@ -703,13 +720,22 @@ class _SettingsScreenState
     final pumpRunning =
         latest?.pompa ==
         true;
+    final isAdmin =
+        Provider.of<
+              RoleProvider
+            >(
+              context,
+            )
+            .isAdmin;
     final canReset =
+        isAdmin &&
         online &&
         latest?.galat ==
             true &&
         !_resetDibalasGalatMasihAktif &&
         !_isBusy;
     final canCalibrate =
+        isAdmin &&
         online &&
         !pumpRunning &&
         !_isBusy;
@@ -764,9 +790,53 @@ class _SettingsScreenState
           const SizedBox(
             height: 16,
           ),
+          if (!isAdmin) ...[
+            Container(
+              padding: const EdgeInsets.all(
+                12,
+              ),
+              decoration: BoxDecoration(
+                color:
+                    const Color(
+                      0xFF0284C7,
+                    ).withValues(
+                      alpha: 0.08,
+                    ),
+                borderRadius: BorderRadius.circular(
+                  12,
+                ),
+              ),
+              child: const Row(
+                children: [
+                  Icon(
+                    Icons.visibility,
+                    size: 18,
+                    color: Color(
+                      0xFF0284C7,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 8,
+                  ),
+                  Expanded(
+                    child: Text(
+                      'Mode Penampil: pengaturan hanya bisa dilihat. Ambang batas, reset galat, dan kalibrasi hanya dapat diubah Admin.',
+                      style: TextStyle(
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(
+              height: 16,
+            ),
+          ],
           _buildThresholdCard(
             provider,
-            online,
+            online &&
+                isAdmin,
           ),
           const SizedBox(
             height: 16,
