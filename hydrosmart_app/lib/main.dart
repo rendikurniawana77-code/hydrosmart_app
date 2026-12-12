@@ -89,11 +89,47 @@ main() async {
       });
 }
 
-/// Menentukan layar awal berdasarkan peran: belum masuk -> pilih peran.
+/// Lama logo HydroSmart ditampilkan sebelum masuk ke layar pilih peran.
+/// Ubah angka ini jika ingin jeda lebih singkat/lama.
+const Duration
+kSplashDuration = Duration(
+  seconds: 3,
+);
+
+/// Menentukan layar awal: logo (min. [kSplashDuration]) -> pilih peran
+/// (Admin/Penampil) -> aplikasi utama.
 class _RoleRouter
     extends
-        StatelessWidget {
+        StatefulWidget {
   const _RoleRouter();
+
+  @override
+  State<
+    _RoleRouter
+  >
+  createState() => _RoleRouterState();
+}
+
+class _RoleRouterState
+    extends
+        State<
+          _RoleRouter
+        > {
+  bool _splashDone = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(
+      kSplashDuration,
+      () {
+        if (mounted)
+          setState(
+            () => _splashDone = true,
+          );
+      },
+    );
+  }
 
   @override
   Widget build(
@@ -103,15 +139,48 @@ class _RoleRouter
         .watch<
           RoleProvider
         >();
-    if (!role.isLoaded) {
-      return const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
-      );
-    }
+    if (!_splashDone ||
+        !role.isLoaded)
+      return const _SplashScreen();
     if (!role.isLoggedIn) return const RoleGateScreen();
     return const MainNavigationScreen();
+  }
+}
+
+/// Tampilan logo, warna latar sama dengan splash bawaan Android
+/// agar transisinya mulus.
+class _SplashScreen
+    extends
+        StatelessWidget {
+  const _SplashScreen();
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) {
+    return Scaffold(
+      backgroundColor: const Color(
+        0xFFF5F9FC,
+      ),
+      body: Center(
+        child: Image.asset(
+          'assets/icon/splash_logo.png',
+          width: 220,
+          errorBuilder:
+              (
+                _,
+                _,
+                _,
+              ) => const Icon(
+                Icons.eco,
+                size: 96,
+                color: Color(
+                  0xFF059669,
+                ),
+              ),
+        ),
+      ),
+    );
   }
 }
 
